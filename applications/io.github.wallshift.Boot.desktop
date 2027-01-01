@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Boot Animation
+Comment=Choose the animation shown while your PC starts
+Exec=@HOME@/.local/bin/wallshift boot
+Icon=preferences-desktop-screensaver
+Terminal=false
+Categories=Settings;

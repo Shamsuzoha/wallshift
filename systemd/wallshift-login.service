@@ -1,0 +1,13 @@
+[Unit]
+Description=Show the chosen wallpaper on the login screen
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%h/.local/bin/wallshift session start
+ExecStop=%h/.local/bin/wallshift session end
+
+[Install]
+WantedBy=graphical-session.target

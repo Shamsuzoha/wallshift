@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpaper Button
+Comment=Open the wallpaper picker
+Exec=cosmic-panel-button io.github.wallshift
+Icon=preferences-desktop-wallpaper-symbolic
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Applet;
+NoDisplay=true
+StartupNotify=true
+X-CosmicApplet=true

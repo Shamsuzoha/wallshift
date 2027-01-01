@@ -1,0 +1,7 @@
+[Unit]
+Description=Re-theme the system from the current wallpaper
+StartLimitIntervalSec=0
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 0.5
+ExecStart=%h/.local/bin/wallshift sync

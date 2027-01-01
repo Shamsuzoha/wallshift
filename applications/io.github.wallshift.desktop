@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpapers
+Comment=Pick a wallpaper and theme the system to match
+Exec=@HOME@/.local/bin/wallshift
+Icon=preferences-desktop-wallpaper-symbolic
+Terminal=false
+Categories=Settings;
+StartupNotify=false

@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for wallpaper changes made outside wallshift
+StartLimitIntervalSec=0
+[Path]
+PathChanged=%h/.config/cosmic/com.system76.CosmicBackground.Dark/v1
+PathChanged=%h/.config/cosmic/com.system76.CosmicBackground.Light/v1
+PathChanged=%h/.config/cosmic/com.system76.CosmicTheme.Mode/v1
+[Install]
+WantedBy=default.target
