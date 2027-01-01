@@ -8,6 +8,7 @@
   wallshift accent N|auto       use the Nth color found in the wallpaper (remembered per wallpaper)
   wallshift daily on|off        bright wallpapers from 07:00, dark ones from 19:00
   wallshift group NAME          use only dark, bright, calm or colorful wallpapers, or those in a subfolder (all = everything)
+  wallshift scheme save NAME | use NAME | delete NAME | off | list    keep colors you like and use them with any wallpaper
   wallshift lead OUTPUT         which monitor's wallpaper sets the colors
   wallshift apply               rebuild the theme (after editing templates)
   wallshift login FILE|desktop  login screen wallpaper (desktop = same as the desktop)
@@ -107,12 +108,15 @@ def analyse(path):
     for d in (60, 300, 180):   # few colours in the image: offer hues that go well with the main one
         if len(hues) < 3 and all(hdist(acc + d, o) >= 35 for o in hues): hues.append((acc + d) % 360)
     return dict(chroma=csum / (w * h), acc=acc, tint=tint, second=second, k=.15 if grey else 1.0, bright=lsum / (w * h), hues=hues, found=found)
+def scheme(c=None):
+    """The saved colors in use, if any"""
+    c = c or config(); return c.get("schemes", {}).get(c.get("scheme"))
 def choice(img, info=None):
     """analyse(), with the accent the user picked for this wallpaper"""
     i = dict(info or analyse(img)); h = config().get("accents", {}).get(str(img))
     if h in i["hues"] and h != i["acc"]:
         i["second"] = next((o for o in i["hues"] if hdist(o, h) >= 45), (h - 50) % 360); i["acc"] = h
-    return i
+    return {**i, **(scheme() or {})}
 def palette(path, light=False, info=None):
     i = info or analyse(path); acc, tint, second, k = i["acc"], i["tint"], i["second"], i["k"]
     src, P = (LATTE if light else MOCHA), {}
@@ -436,7 +440,7 @@ def retheme(st, force=False):
     c = config(); img = Path(st["images"].get(c["lead"]) or "")
     if not img.is_file(): return True
     light = c["mode"] == "light" or (c["mode"] == "auto" and analyse(img)["bright"] > BRIGHT)
-    key = [str(img), img.stat().st_mtime, light, c.get("accents", {}).get(str(img))]
+    key = [str(img), img.stat().st_mtime, light, c.get("accents", {}).get(str(img))] + ([scheme(c)] if scheme(c) else [])
     if key == st.get("applied") and not force: return True
     st["applied"], st["dark"] = key, not light
     write(STATE, json.dumps(st))
@@ -509,6 +513,15 @@ def sync():
         if "dark" in st and st["dark"] != is_dark():    # dark mode was toggled in COSMIC: follow it
             write(BASE / "settings.json", json.dumps({**config(), "mode": "dark" if is_dark() else "light"}))
         write(STATE, json.dumps(st)); return retheme(st)
+def set_scheme(do, name=None):
+    with locked():
+        st = fresh(); c = config(); S = dict(c.get("schemes", {})); now = c.get("scheme")
+        if do == "save": i = choice(st["images"][c["lead"]]); S[name] = {k: i[k] for k in ("acc", "tint", "second", "k")}; now = name
+        elif do == "off": now = None
+        elif name not in S: sys.exit(f"No saved colors called {name}")
+        elif do == "use": now = name
+        else: del S[name]; now = None if now == name else now
+        write(BASE / "settings.json", json.dumps({**c, "schemes": S, "scheme": now})); return retheme(st)
 def set_accent(n):
     with locked():
         st = fresh(); c = config(); img = st["images"][c["lead"]]; hues = analyse(img)["hues"]; acc = dict(c.get("accents", {})); acc.pop(img, None)
@@ -674,9 +687,23 @@ def picker():
         def bar2(s):
             b = Gtk.Box(spacing=8); b.get_style_context().add_class("bar"); b.add(Gtk.Label(label="Accent"))
             s.sw = Gtk.Box(spacing=8); b.add(s.sw); s.swatches()
+            s.sc = Gtk.ComboBoxText(tooltip_text="Keep these colors, or use saved ones with any wallpaper"); b.add(Gtk.Label(label="   Colors")); b.add(s.sc); s.schemes(); s.sc.connect("changed", s.scheme)
             t = Gtk.Switch(active=bool(config().get("daily")), valign=Gtk.Align.CENTER); t.connect("notify::active", lambda w, _: s.command("daily", "on" if w.get_active() else "off"))
             b.pack_end(t, False, False, 0); b.pack_end(Gtk.Label(label="Bright wallpapers by day, dark ones at night"), False, False, 0)
             return b
+        def schemes(s):
+            s.busy = True; c = config(); s.sc.remove_all(); s.sc.append("off", "From the wallpaper"); [s.sc.append("use " + n, n) for n in c.get("schemes", {})]
+            s.sc.append("save", "Save these colors"); scheme(c) and s.sc.append("delete", "Delete these saved colors"); s.sc.set_active_id("use " + c["scheme"] if scheme(c) else "off"); s.busy = False
+        def scheme(s, w):
+            v = w.get_active_id()
+            if s.busy or not v: return
+            c = config(); img = load().get("images", {}).get(c["lead"]) or "Colors"
+            if v == "save":
+                n = base = Path(img).stem[:30]; k = 2
+                while n in c.get("schemes", {}): n = f"{base} {k}"; k += 1
+                s.command("scheme", "save", n)
+            elif v == "delete": s.command("scheme", "delete", c["scheme"])
+            else: s.command("scheme", *v.split(" ", 1))
         def swatches(s):
             for c in s.sw.get_children(): s.sw.remove(c)
             c = config(); img = load().get("images", {}).get(c["lead"])
@@ -691,7 +718,7 @@ def picker():
             s.sw.show_all()
         def command(s, *a):
             p = subprocess.Popen([sys.executable, __file__, *a], start_new_session=True)
-            GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, lambda *_: (s.style(), s.swatches(), a[0] in ("mode", "accent") and s.fill()))
+            GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, lambda *_: (s.style(), s.swatches(), a[0] == "scheme" and s.schemes(), a[0] in ("mode", "accent", "scheme") and s.fill()))
         def changed(s, *_):
             if s.pending: GLib.source_remove(s.pending)
             s.pending = GLib.timeout_add(400, s.refill)
@@ -729,6 +756,9 @@ def main():
     elif a[0] == "accent" and len(a) == 2: ok = set_accent(a[1])
     elif a[0] == "daily" and (len(a) == 1 or a[1] in ("on", "off")): ok = daily(*a[1:2])
     elif a[0] == "group" and len(a) == 2 and a[1] in ("all", *MOODS, *folders()): ok = set_group(a[1])
+    elif a[0] == "scheme" and (a[1:] in (["off"], ["list"]) or len(a) == 3 and a[1] in ("save", "use", "delete")):
+        if a[1] == "list": c = config(); print("\n".join(("* " if n == c.get("scheme") else "  ") + n for n in c.get("schemes", {})) or "No saved colors yet"); ok = True
+        else: ok = set_scheme(*a[1:])
     elif a[0] == "login" and len(a) == 2: ok = set_login(a[1])
     elif a[0] == "session" and len(a) == 2: ok = session(a[1])
     elif a[0] == "boot": os.execv(sys.executable, [sys.executable, str(BASE / "boot/boot.py")])

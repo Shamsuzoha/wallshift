@@ -63,6 +63,7 @@ wallshift mode auto|dark|light
 wallshift accent N|auto      use another color from the wallpaper
 wallshift daily on|off       bright by day, dark by night
 wallshift group NAME         only dark, bright, calm or colorful wallpapers, or one subfolder (all = everything)
+wallshift scheme save NAME   keep the current colors; "scheme use NAME" puts them on any wallpaper, "scheme off" stops
 wallshift palette FILE       show the colors without applying them
 ```
 
