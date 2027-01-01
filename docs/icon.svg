@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="wallshift">
+  <defs>
+    <clipPath id="r"><rect width="256" height="256" rx="58"/></clipPath>
+    <linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-opacity="0"/><stop offset="1" stop-opacity=".27"/></linearGradient>
+  </defs>
+  <g clip-path="url(#r)">
+    <polygon fill="#ff9d84" points="0,0 64,0 0,256 -64,256"/>
+    <polygon fill="#4ed4b6" points="64,0 128,0 64,256 0,256"/>
+    <polygon fill="#f2a95e" points="128,0 192,0 128,256 64,256"/>
+    <polygon fill="#8bbefe" points="192,0 256,0 192,256 128,256"/>
+    <polygon fill="#f499cd" points="256,0 320,0 256,256 192,256"/>
+    <rect width="256" height="256" fill="url(#s)"/>
+  </g>
+</svg>

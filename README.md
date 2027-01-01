@@ -1,4 +1,4 @@
-# wallshift
+# <img src="docs/icon.svg" width="34" align="top" alt=""> wallshift
 
 Pick a wallpaper, and your whole [COSMIC](https://system76.com/cosmic) desktop takes its colors: panels, windows, terminal, editors, music player, even the cursor and folder icons.
 
