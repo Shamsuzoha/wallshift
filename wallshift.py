@@ -451,10 +451,40 @@ def set_wall(img, out=None):
     GdkPixbuf.Pixbuf.new_from_file_at_scale(str(still(img)), 16, 16, True)   # raises if it is not a readable image
     if out and out not in outputs(): sys.exit(f"No monitor called {out}. Connected: {', '.join(outputs())}")
     with locked():
-        use, st = str(native(img)), fresh()
+        use, st = str(native(img)), fresh(); cover = fade_from({o: p for o, p in st["sources"].items() if (not out or o == out) and p != use and not {Path(st["images"].get(o, "")).suffix.lower(), img.suffix.lower()} & VIDEO})
         for o in ([out] if out else outputs()): st["images"][o] = str(img); st["sources"][o] = use
         write(STATE, json.dumps(st)); write_bg(st["sources"], config()["lead"])
+        if cover: cover.stdin.close()      # the new wallpaper is set: fade the old one out
         return retheme(st)
+def fade_from(old):
+    """Cover the wallpaper with a picture of the old one, so that the change underneath can be faded in. None if that is not possible (it needs GtkLayerShell)."""
+    import select
+    old = {o: p for o, p in old.items() if Path(p).is_file()}
+    if not old or not os.environ.get("WAYLAND_DISPLAY"): return None
+    p = subprocess.Popen([sys.executable, __file__, "_fade", json.dumps(old)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    if select.select([p.stdout], [], [], 2)[0] and p.stdout.readline(): return p
+    p.kill(); p.wait(); return None
+def fade(old):
+    try: gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0"); gi.require_version("GtkLayerShell", "0.1")
+    except ValueError: return True
+    from gi.repository import Gdk, GLib, Gtk, GtkLayerShell as LS
+    WAIT, TIME = .6, .7; d = Gdk.Display.get_default(); start = [None]; wins = []
+    t = re.sub(r"\x1b\[[0-9;]*m", "", run("cosmic-randr", "list").stdout); at = {n: (int(x), int(y)) for n, x, y in re.findall(r"(?m)^(\S+) \(enabled\)[\s\S]*?Position: (-?\d+),(-?\d+)", t)}
+    for m in (d.get_monitor(i) for i in range(d.get_n_monitors())):
+        g = m.get_geometry(); o = next((o for o in old if at.get(o) == (g.x, g.y)), None)
+        if not o: continue
+        w, h = g.width, g.height; pb = GdkPixbuf.Pixbuf.new_from_file(old[o]); z = max(w / pb.get_width(), h / pb.get_height()); pb = pb.scale_simple(max(w, round(pb.get_width() * z)), max(h, round(pb.get_height() * z)), 2)
+        pb = pb.new_subpixbuf((pb.get_width() - w) // 2, (pb.get_height() - h) // 2, w, h); im = Gtk.Image.new_from_pixbuf(pb)
+        win = Gtk.Window(app_paintable=True); win.set_visual(win.get_screen().get_rgba_visual()); LS.init_for_window(win); LS.set_namespace(win, "wallshift-fade"); LS.set_layer(win, LS.Layer.BACKGROUND); LS.set_monitor(win, m); LS.set_exclusive_zone(win, -1)
+        for e in (LS.Edge.TOP, LS.Edge.BOTTOM, LS.Edge.LEFT, LS.Edge.RIGHT): LS.set_anchor(win, e, True)
+        win.add(im); win.show_all(); wins.append(im)
+    if not wins: return True
+    def step(*_):
+        x = min(1, max(0, (time.monotonic() - start[0] - WAIT) / TIME)); [w.set_opacity(1 - x * x * (3 - 2 * x)) for w in wins]
+        if time.monotonic() - start[0] > WAIT + TIME: Gtk.main_quit()
+        return True
+    def go(*_): start[0] = time.monotonic(); GLib.timeout_add(16, step); return False
+    GLib.timeout_add(120, lambda: print("ready", flush=True)); GLib.io_add_watch(0, GLib.IO_HUP | GLib.IO_IN, go); GLib.timeout_add_seconds(8, Gtk.main_quit); Gtk.main(); return True
 LIST = H / ".local/state/cosmic/com.system76.CosmicBackground/v1/wallpapers"   # what the login screen reads
 def write_list(srcs):
     if LIST.parent.is_dir(): write(LIST, "[\n" + "".join(f"    ({json.dumps(o)}, Path({json.dumps(p, ensure_ascii=False)})),\n" for o, p in srcs.items()) + "]")
@@ -681,6 +711,7 @@ def main():
     elif a[0] == "apply":
         with locked(): ok = retheme(fresh(), force=True)
     elif a[0] == "play": return play()
+    elif a[0] == "_fade": return fade(json.loads(a[1]))
     elif a[0] == "slack": print(slack(json.loads((BASE / "palette.json").read_text()))); ok = True
     elif a[0] in ("next", "random"):
         w = walls(); cur = load().get("images", {}).get(config()["lead"]); names = [str(p.resolve()) for p in w]

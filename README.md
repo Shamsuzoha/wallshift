@@ -10,6 +10,7 @@ Pick a wallpaper, and your whole [COSMIC](https://system76.com/cosmic) desktop t
 - **Several monitors.** Different wallpapers per screen, with one of them setting the colors.
 - **Day and night.** Optionally, bright wallpapers from 07:00 and dark ones from 19:00.
 - **Video wallpapers.** MP4, WebM, MKV and MOV files work too, and take their colors from a still. They pause on battery and while a game runs.
+- **Smooth changes.** The old wallpaper fades into the new one (needs `gir1.2-gtklayershell-0.1`; without it the change is instant).
 - **Small.** One Python file using GTK, which is already on most desktops. No build step. The only thing left running is a small service that plays video wallpapers; `systemctl --user disable --now wallshift-video` turns it off.
 
 ## Install
