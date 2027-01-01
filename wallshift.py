@@ -4,6 +4,7 @@
   wallshift                     open (or close) the picker
   wallshift set FILE [OUTPUT]   apply a wallpaper to all monitors, or just one (e.g. DP-1)
   wallshift next | random
+  wallshift find                search wallhaven.cc for new wallpapers, with the colors each one would give
   wallshift mode auto|dark|light   auto = light theme for bright wallpapers
   wallshift accent N|auto       use the Nth color found in the wallpaper (remembered per wallpaper)
   wallshift daily on|off        bright wallpapers from 07:00, dark ones from 19:00
@@ -18,7 +19,7 @@
   wallshift sync                re-theme if something changed elsewhere (e.g. COSMIC Settings)
   wallshift palette FILE        print the palette without applying it
 """
-import colorsys, fcntl, hashlib, json, math, os, random, re, shutil, signal, subprocess, sys, tempfile, time
+import colorsys, fcntl, hashlib, json, math, os, random, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import gi
@@ -621,6 +622,7 @@ def picker():
             w.set_size_request(920, 640); w.set_resizable(False)   # fixed size keeps COSMIC from tiling it
             hb = Gtk.HeaderBar(title="Wallpapers", show_close_button=True); w.set_titlebar(hb)
             b = Gtk.Button(label="Open folder"); b.connect("clicked", lambda *_: Gio.AppInfo.launch_default_for_uri(WALLS.as_uri(), None)); hb.pack_start(b)
+            b = Gtk.Button(label="Find more"); b.connect("clicked", lambda *_: (subprocess.Popen([sys.executable, __file__, "find"], start_new_session=True), s.quit())); hb.pack_start(b)
             b = Gtk.Button(label="Surprise me"); b.connect("clicked", lambda *_: walls() and s.choose(random.choice(walls()))); hb.pack_start(b)
             g = Gtk.ComboBoxText(tooltip_text="Which wallpapers to show and to pick from")
             for k, t in [("all", "All wallpapers"), *((m, m.capitalize()) for m in MOODS), *((f, f) for f in folders() if f not in MOODS)]: g.append(k, t)
@@ -747,6 +749,60 @@ def picker():
             subprocess.Popen([sys.executable, __file__, *(["login", str(p)] if s.target == "login" else ["set", str(p), *([s.target] if s.target else [])])], start_new_session=True); s.quit()
     App().run([])
 
+# ---------- finder ----------
+def find():
+    """Search wallhaven.cc (safe-for-work only, at least as large as the biggest monitor); clicking a picture saves it in the wallpaper folder"""
+    import urllib.parse, urllib.request
+    gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk
+    P = {**MOCHA, **(json.loads((BASE / "palette.json").read_text()) if (BASE / "palette.json").exists() else {})}; pool = ThreadPoolExecutor(5); st = {"run": 0, "page": 1, "last": 1}
+    size = max((tuple(map(int, re.findall(r"\d+", m)[:2])) for m in outputs().values()), key=math.prod, default=(1920, 1080))
+    def get(u, n=60_000_000): return urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "wallshift"}), timeout=40).read(n)
+    def start(app):
+        if app.get_windows(): app.get_windows()[0].present(); return
+        css = Gtk.CssProvider(); css.load_from_data(f"""window, scrolledwindow, viewport, flowbox {{ background: #{P['base']}; color: #{P['text']}; }} headerbar, .bar {{ background: #{P['mantle']}; color: #{P['text']}; border: none; }} entry {{ background: #{P['surface0']}; color: #{P['text']}; border: none; border-radius: 10px; box-shadow: none; }}
+          button {{ background: #{P['surface0']}; color: #{P['text']}; border: 3px solid transparent; border-radius: 12px; box-shadow: none; text-shadow: none; }} button:hover, button:focus {{ border-color: #{P['mauve']}; }}""".encode()); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 800)
+        w = Gtk.ApplicationWindow(application=app, title="Find wallpapers", icon_name="preferences-desktop-wallpaper"); w.set_type_hint(Gdk.WindowTypeHint.DIALOG); w.set_size_request(960, 700); w.set_resizable(False); w.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and (w.close() or True))
+        hb = Gtk.HeaderBar(title="Find wallpapers", show_close_button=True); w.set_titlebar(hb); q = Gtk.SearchEntry(placeholder_text="Mountains, space, anime city…", width_chars=34); hb.set_custom_title(q); col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); w.add(col)
+        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True); col.add(sw); fl = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=3, max_children_per_line=3, row_spacing=8, column_spacing=8, margin=14, valign=Gtk.Align.START); sw.add(fl)
+        bar = Gtk.Box(spacing=10); bar.get_style_context().add_class("bar"); bar.set_border_width(8); msg = Gtk.Label(label="", xalign=0); bar.pack_start(msg, True, True, 6); more = Gtk.Button(label="More"); bar.add(more); col.add(bar)
+        def card(d, run):
+            im = Gtk.Image(); im.set_size_request(270, 152); pal = Gtk.Image(); b = Gtk.Button(tooltip_text=f"{d['resolution']}, {d['file_size'] / 1e6:.1f} MB. Click to save it"); x = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5); x.add(im); x.add(pal); b.add(x); lab = Gtk.Label(label=d["resolution"]); x.add(lab); b.connect("clicked", lambda *_: save(d, b, lab)); fl.add(b); b.show_all()
+            def job():
+                try:
+                    if st["run"] != run: return
+                    CACHE.mkdir(parents=True, exist_ok=True); f = CACHE / f"find-{re.sub(r'[^a-z0-9]', '', d['id'])}.jpg"
+                    if not f.exists(): f.write_bytes(get(d["thumbs"]["small"], 3_000_000))
+                    c = config(); i = analyse(f); R = palette(f, c["mode"] == "light" or (c["mode"] == "auto" and i["bright"] > BRIGHT), i); pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(f), 270, 152, False); row = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 270, 10); keys = ("base", "surface1", "text", "mauve", "blue", "green", "yellow", "red")
+                    for n, k in enumerate(keys): row.new_subpixbuf(n * 33, 0, 39 if n == 7 else 33, 10).fill(int(R[k] + "ff", 16))
+                    GLib.idle_add(lambda: (im.set_from_pixbuf(pb), pal.set_from_pixbuf(row)) and False)
+                except Exception: GLib.idle_add(lambda: im.set_from_icon_name("image-missing", 6) and False)
+            pool.submit(job)
+        def save(d, b, lab):
+            u = d["path"]; f = WALLS / Path(urllib.parse.urlparse(u).path).name
+            if f.exists(): subprocess.Popen([sys.executable, __file__, "set", str(f)], start_new_session=True); msg.set_text("Applying it now"); return
+            if urllib.parse.urlparse(u).hostname != "w.wallhaven.cc" or f.suffix.lower() not in (".jpg", ".png"): return
+            b.set_sensitive(False); lab.set_text("Saving…")
+            def job():
+                try:
+                    t = f.with_name(f".{f.name}.part"); t.write_bytes(get(u)); ok = GdkPixbuf.Pixbuf.get_file_info(str(t))[0] is not None
+                    if not ok: t.unlink(); raise ValueError
+                    t.replace(f); GLib.idle_add(lambda: (b.set_sensitive(True), lab.set_text("Saved. Click again to use it")) and False)
+                except Exception: GLib.idle_add(lambda: (b.set_sensitive(True), lab.set_text("Could not be saved")) and False)
+            pool.submit(job)
+        def search(page=1):
+            t = q.get_text().strip(); st["run"] += 1; run = st["run"]; msg.set_text("Searching…"); more.set_sensitive(False); page == 1 and [c.destroy() for c in fl.get_children()]
+            def job():
+                try: r = json.loads(get("https://wallhaven.cc/api/v1/search?" + urllib.parse.urlencode({"q": t, "categories": "110", "purity": "100", "atleast": "%dx%d" % size, "ratios": "landscape", "sorting": "relevance" if t else "toplist", "page": page})))
+                except Exception: GLib.idle_add(lambda: msg.set_text("wallhaven.cc did not answer. Try again in a minute.") and False); return
+                def show():
+                    if st["run"] != run: return False
+                    l = [d for d in r["data"] if d["purity"] == "sfw"]; st.update(page=page, last=r["meta"]["last_page"]); [card(d, run) for d in l]; msg.set_text("Click a picture to save it. Pictures from wallhaven.cc" if l or page > 1 else "Nothing found"); more.set_sensitive(page < st["last"]); return False
+                GLib.idle_add(show)
+            threading.Thread(target=job, daemon=True).start()
+        q.connect("activate", lambda *_: search()); more.connect("clicked", lambda *_: search(st["page"] + 1)); w.show_all(); q.grab_focus(); search()
+    app = Gtk.Application(application_id=os.environ.get("WALLSHIFT_FIND_ID", "io.github.wallshift.Find")); app.connect("activate", start); app.run([])
+
 def main():
     a = sys.argv[1:]; WALLS.mkdir(parents=True, exist_ok=True)
     if not a: return picker()
@@ -765,6 +821,7 @@ def main():
     elif a[0] == "apply":
         with locked(): ok = retheme(fresh(), force=True)
     elif a[0] == "play": return play()
+    elif a[0] == "find": return find()
     elif a[0] == "_fade": return fade(json.loads(a[1]))
     elif a[0] == "slack": print(slack(json.loads((BASE / "palette.json").read_text()))); ok = True
     elif a[0] in ("next", "random"):

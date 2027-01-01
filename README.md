@@ -59,6 +59,7 @@ These need one line in their own config:
 wallshift                    open the picker
 wallshift set FILE [OUTPUT]  use a wallpaper everywhere, or on one monitor
 wallshift next | random
+wallshift find               search wallhaven.cc for more, with the colors each picture would give
 wallshift mode auto|dark|light
 wallshift accent N|auto      use another color from the wallpaper
 wallshift daily on|off       bright by day, dark by night
