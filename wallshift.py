@@ -34,6 +34,7 @@ CACHE = H / ".cache/wallshift"
 STATE = BASE / "state.json"
 COSMIC = H / ".config/cosmic"
 BGS = [COSMIC / "com.system76.CosmicBackground.Dark/v1", COSMIC / "com.system76.CosmicBackground.Light/v1"]
+if not any(d.is_dir() for d in BGS): BGS = [COSMIC / "com.system76.CosmicBackground/v1"] * 2      # COSMIC versions that keep one wallpaper for both modes
 MODE = COSMIC / "com.system76.CosmicTheme.Mode/v1/is_dark"
 ICONS = H / ".local/share/icons"
 EXTS = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".jxl", ".heic", ".bmp", ".tiff", ".tif", ".gif", ".qoi"}
@@ -157,6 +158,13 @@ def nearest(P):
     return min((a for a in ACCENTS if a not in ("rosewater", "flamingo")), key=lambda a: hdist(hx(MOCHA[a])[2], h))
 def is_light(P): return hx(P["base"])[0] > .6
 def procs(name): return [int(p) for p in run("pgrep", "-u", os.getuid(), "-x", name).stdout.split()]
+def tell(name, sig):
+    """Signal every running NAME that handles the signal. One that does not handle it would be killed by it, so it is left alone."""
+    for pid in procs(name):
+        try:
+            m = re.search(r"(?m)^SigCgt:\s*([0-9a-f]+)", Path(f"/proc/{pid}/status").read_text())
+            if m and int(m[1], 16) >> (sig - 1) & 1: os.kill(pid, sig)
+        except OSError: pass
 
 # ---------- targets ----------
 def t_folders(P, near):
@@ -213,6 +221,7 @@ def t_shell(P, near):
         for k in MOCHA: s = re.sub(rf'(?m)^{k} = "#[0-9a-fA-F]{{6}}"', f'{k} = "#{P[k]}"', s)
         write(p, s)
     write(H / ".config/btop/themes/wallpaper.theme", recolour(tpl("btop.theme"), P))
+    tell("btop", signal.SIGUSR2)      # btop: read the config and theme again
     c = lambda k: "38;2;" + ";".join(str(int(P[k][i:i+2], 16)) for i in (0, 2, 4))
     f = tpl("fastfetch.jsonc")
     for k in MOCHA:
@@ -251,7 +260,11 @@ def t_tools(P, near):
     write(c / "lazygit/wallpaper.yml", recolour(tpl("lazygit.yml"), P))
     write(c / "nvim/colors/wallpaper.lua", recolour(tpl("nvim.lua"), P).replace("@BG@", "light" if is_light(P) else "dark"))
     write(c / "cava/themes/wallpaper", recolour(tpl("cava.ini"), P))
-    for pid in procs("cava"): os.kill(pid, signal.SIGUSR2)      # cava: reload colours only
+    tell("cava", signal.SIGUSR2)      # cava: reload colours only
+    nvim = shutil.which("nvim", path=f"{H}/.local/bin:{os.environ.get('PATH', '')}")
+    for sock in Path(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent").glob("nvim.*.0") if nvim else ():      # every open Neovim that uses the theme loads it again
+        try: run(nvim, "--server", sock, "--remote-expr", "get(g:, 'colors_name', '') ==# 'wallpaper' ? execute('colorscheme wallpaper') : ''", timeout=3)
+        except (subprocess.TimeoutExpired, OSError): pass
 def t_obsidian(P, near):
     for reg in (H / ".var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json", H / ".config/obsidian/obsidian.json"):
         if not reg.exists(): continue
@@ -404,7 +417,9 @@ def write_bg(srcs, lead):
     for d in BGS:
         def entry(out, path):
             f = d / ("all" if out == "all" else f"output.{out}")
-            t = next(x for x in (f, BGS[0] / "all") if x.exists()).read_text()
+            t = next((x for x in (f, d / "all", BGS[0] / "all") if x.exists()), None)
+            if not t: sys.exit("wallshift: COSMIC has no wallpaper settings yet. Set any wallpaper once in COSMIC Settings, then run this again.")
+            t = t.read_text()
             q = json.dumps(path, ensure_ascii=False)
             t = re.sub(r'output: "[^"]*"', lambda m: f'output: "{out}"', t)
             write(f, re.sub(r"source: \w+\(.*\),(?=\n)", lambda m: f"source: Path({q}),", t))
