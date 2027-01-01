@@ -11,6 +11,7 @@
   wallshift apply               rebuild the theme (after editing templates)
   wallshift login FILE|desktop  login screen wallpaper (desktop = same as the desktop)
   wallshift boot                choose the boot animation
+  wallshift play                show video wallpapers (run by wallshift-video.service)
   wallshift slack               print the current colors for Slack's custom theme box
   wallshift sync                re-theme if something changed elsewhere (e.g. COSMIC Settings)
   wallshift palette FILE        print the palette without applying it
@@ -33,6 +34,7 @@ BGS = [COSMIC / "com.system76.CosmicBackground.Dark/v1", COSMIC / "com.system76.
 MODE = COSMIC / "com.system76.CosmicTheme.Mode/v1/is_dark"
 ICONS = H / ".local/share/icons"
 EXTS = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".jxl", ".heic", ".bmp", ".tiff", ".tif", ".gif", ".qoi"}
+VIDEO = {".mp4", ".webm", ".mkv", ".mov"}   # shown with mpvpaper; a still from the video is the wallpaper for everything else
 BRIGHT = .65   # average lightness (0-1) above which "auto" picks a light theme
 NATIVE = {".png", ".jpg", ".jpeg", ".webp"}   # anything else is converted to PNG for the compositor
 
@@ -75,6 +77,7 @@ def toward(h, target, most):
     return (h + max(-most, min(most, d * .3))) % 360
 
 def analyse(path):
+    path = still(path)
     pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 96, 96, True)
     px, n, rs, w, h = pb.get_pixels(), pb.get_n_channels(), pb.get_rowstride(), pb.get_width(), pb.get_height()
     vivid, area, csum, lsum = [0.0] * 36, [0.0] * 36, 0.0, 0.0
@@ -311,20 +314,44 @@ def t_kate(P, near):
     t = re.sub(r'"#([0-9a-fA-F]{2})([0-9a-fA-F]{6})"', lambda m: f'"#{m[1]}{P.get(ROLE.get(m[2].lower()), m[2])}"', tpl("kate.theme", is_light(P)))   # #AARRGGBB
     f = v / "data/org.kde.syntax-highlighting/themes/wallpaper.theme"; first = not f.exists()
     write(f, re.sub(r'"name": "Catppuccin \w+"', '"name": "Wallpaper"', recolour(t, P)))
-    c = lambda k: ",".join(str(int(P[k][i:i+2], 16)) for i in (0, 2, 4))
-    def group(bg, alt, fg="text", dim="subtext0", acc="mauve"):
-        return "".join(f"{k}={c(x)}\n" for k, x in dict(BackgroundNormal=bg, BackgroundAlternate=alt, DecorationFocus="mauve", DecorationHover="mauve", ForegroundActive=acc,
-            ForegroundInactive=dim, ForegroundLink="blue", ForegroundNegative="red", ForegroundNeutral="peach", ForegroundNormal=fg, ForegroundPositive="green", ForegroundVisited="lavender").items())
-    g = {"Button": group("surface0", "surface1"), "Complementary": group("mantle", "crust"), "Header": group("mantle", "base"), "Header][Inactive": group("mantle", "base"),
-        "Selection": group("mauve", "lavender", "crust", "crust", "crust"), "Tooltip": group("surface0", "surface1"), "View": group("base", "mantle"), "Window": group("mantle", "base")}
-    write(v / "data/color-schemes/Wallpaper.colors", "[General]\nColorScheme=Wallpaper\nName=Wallpaper\n\n[KDE]\ncontrast=4\n\n" + "\n".join(f"[Colors:{k}]\n{b}" for k, b in g.items())
-        + f"\n[WM]\nactiveBackground={c('mantle')}\nactiveForeground={c('text')}\ninactiveBackground={c('mantle')}\ninactiveForeground={c('subtext0')}\n")
+    write(v / "data/color-schemes/Wallpaper.colors", kde_colors(P))
     rc = v / "config/katerc"
     if first and not procs("kate"):     # select it once; a later choice in Kate is respected
         s = rc.read_text() if rc.exists() else ""
         for a in (("KTextEditor Renderer", "Auto Color Theme Selection", "false"), ("KTextEditor Renderer", "Color Theme", "Wallpaper"), ("UiSettings", "ColorScheme", "Wallpaper")): s = ini_set(s, *a)
         write(rc, s)
     elif first: f.unlink()      # Kate is open and would overwrite its settings: try again at the next switch
+def kde_colors(P):
+    """A complete KDE color scheme"""
+    c = lambda k: ",".join(str(int(P[k][i:i+2], 16)) for i in (0, 2, 4))
+    def group(bg, alt, fg="text", dim="subtext0", acc="mauve"):
+        return "".join(f"{k}={c(x)}\n" for k, x in dict(BackgroundNormal=bg, BackgroundAlternate=alt, DecorationFocus="mauve", DecorationHover="mauve", ForegroundActive=acc,
+            ForegroundInactive=dim, ForegroundLink="blue", ForegroundNegative="red", ForegroundNeutral="peach", ForegroundNormal=fg, ForegroundPositive="green", ForegroundVisited="lavender").items())
+    g = {"Button": group("surface0", "surface1"), "Complementary": group("mantle", "crust"), "Header": group("mantle", "base"), "Header][Inactive": group("mantle", "base"),
+        "Selection": group("mauve", "lavender", "crust", "crust", "crust"), "Tooltip": group("surface0", "surface1"), "View": group("base", "mantle"), "Window": group("mantle", "base")}
+    return ("[General]\nColorScheme=Wallpaper\nName=Wallpaper\n\n[KDE]\ncontrast=4\n\n" + "\n".join(f"[Colors:{k}]\n{b}" for k, b in g.items())
+        + f"\n[WM]\nactiveBackground={c('mantle')}\nactiveForeground={c('text')}\ninactiveBackground={c('mantle')}\ninactiveForeground={c('subtext0')}\n")
+def t_kde(P, near):
+    """VLC, KDE Connect and other KDE/Qt apps read their colors from kdeglobals"""
+    f = H / ".config/kdeglobals"; old = f.read_text() if f.exists() else ""
+    if old and "Generated by wallshift" not in old: return      # somebody else's settings
+    write(f, "# Generated by wallshift\n" + kde_colors(P))
+def t_fuzzel(P, near):
+    write(H / ".config/fuzzel/wallpaper.ini", "# Generated by wallshift\n[colors]\n" + "".join(f"{k}={P[c]}{a}\n" for k, c, a in (("background", "base", "f2"), ("text", "text", "ff"), ("prompt", "mauve", "ff"), ("placeholder", "overlay1", "ff"),
+        ("input", "text", "ff"), ("match", "mauve", "ff"), ("selection", "surface1", "ff"), ("selection-text", "text", "ff"), ("selection-match", "mauve", "ff"), ("counter", "overlay1", "ff"), ("border", "mauve", "ff"))))
+def t_telegram(P, near):
+    d = H / ".var/app/org.telegram.desktop/data"
+    if d.is_dir(): write(d / "wallpaper.tdesktop-theme", recolour(tpl("telegram.theme", is_light(P)), P))     # chosen once in Telegram, then re-read when it starts
+def t_qbittorrent(P, near):
+    d = H / ".var/app/org.qbittorrent.qBittorrent"
+    if not (H / ".local/share/flatpak/app/org.qbittorrent.qBittorrent").exists() and not Path("/var/lib/flatpak/app/org.qbittorrent.qBittorrent").exists(): return
+    f = d / "data/wallpaper-theme/config.json"; first = not f.exists(); write(f, recolour(tpl("qbittorrent.json", is_light(P)), P))
+    rc = d / "config/qBittorrent/qBittorrent.conf"
+    if first and not procs("qbittorrent"):
+        s = rc.read_text() if rc.exists() else ""
+        for k, x in (("General\\UseCustomUITheme", "true"), ("General\\CustomUIThemePath", str(f))): s = ini_set(s, "Preferences", k, x)
+        write(rc, s)
+    elif first: f.unlink()
 def slack(P): return ",".join("#" + P[k].upper() for k in ("mantle", "mauve", "green", "red"))
 
 def apply_theme(img, light):
@@ -336,7 +363,7 @@ def apply_theme(img, light):
         except Exception as e: errs[fn.__name__[2:]] = str(e)
     write(BASE / "palette.json", json.dumps(P, indent=1))
     go(t_folders)
-    with ThreadPoolExecutor(10) as ex: list(ex.map(go, (t_cosmic, t_kitty, t_shell, t_bat, t_vscode, t_discord, t_spotify, t_tools, t_obsidian, t_obs, t_terminal, t_kate)))
+    with ThreadPoolExecutor(12) as ex: list(ex.map(go, (t_cosmic, t_kitty, t_shell, t_bat, t_vscode, t_discord, t_spotify, t_tools, t_obsidian, t_obs, t_terminal, t_kate, t_kde, t_fuzzel, t_telegram, t_qbittorrent)))
     for k, v in errs.items(): print(f"wallshift: {k}: {v}", file=sys.stderr)
     return not errs
 
@@ -379,7 +406,20 @@ def write_bg(srcs, lead):
         for o, p in srcs.items(): entry(o, p)
         write(d / "backgrounds", json.dumps(list(srcs)))
         write(d / "same-on-all", "false")
+def still(img):
+    """A video's stand-in picture: a typical frame from its first seconds"""
+    img = Path(img)
+    if img.suffix.lower() not in VIDEO: return img
+    CACHE.mkdir(parents=True, exist_ok=True)
+    out = CACHE / (hashlib.sha1(f"{img}{img.stat().st_mtime}".encode()).hexdigest() + "-still.png")
+    if not out.exists():
+        tmp = out.with_name(f".{os.getpid()}-{out.name}")
+        r = run("ffmpeg", "-nostdin", "-v", "error", "-y", "-i", img, "-t", "8", "-vf", "thumbnail=100", "-frames:v", "1", tmp)
+        if r.returncode or not tmp.exists(): raise ValueError(f"cannot read the video {img.name}: {r.stderr.strip()[-200:]}")
+        os.replace(tmp, out)
+    return out
 def native(img):
+    if img.suffix.lower() in VIDEO: return still(img)
     if img.suffix.lower() in NATIVE: return img
     CACHE.mkdir(parents=True, exist_ok=True)
     out = CACHE / (hashlib.sha1(f"{img}{img.stat().st_mtime}".encode()).hexdigest() + "-full.png")
@@ -408,7 +448,7 @@ def fresh():
     return st
 def set_wall(img, out=None):
     img = Path(img).expanduser().resolve()
-    GdkPixbuf.Pixbuf.new_from_file_at_scale(str(img), 16, 16, True)   # raises if it is not a readable image
+    GdkPixbuf.Pixbuf.new_from_file_at_scale(str(still(img)), 16, 16, True)   # raises if it is not a readable image
     if out and out not in outputs(): sys.exit(f"No monitor called {out}. Connected: {', '.join(outputs())}")
     with locked():
         use, st = str(native(img)), fresh()
@@ -420,7 +460,7 @@ def write_list(srcs):
     if LIST.parent.is_dir(): write(LIST, "[\n" + "".join(f"    ({json.dumps(o)}, Path({json.dumps(p, ensure_ascii=False)})),\n" for o, p in srcs.items()) + "]")
 def set_login(img):
     if img != "desktop":
-        img = Path(img).expanduser().resolve(); GdkPixbuf.Pixbuf.new_from_file_at_scale(str(img), 16, 16, True); img = str(img)
+        img = Path(img).expanduser().resolve(); GdkPixbuf.Pixbuf.new_from_file_at_scale(str(still(img)), 16, 16, True); img = str(img)
     with locked(): write(BASE / "settings.json", json.dumps({**config(), "login": None if img == "desktop" else img}))
     return True
 def session(what):
@@ -470,7 +510,26 @@ def daily(what=None):
         cur = load().get("images", {}).get(c["lead"]); pool = pools()[now == "day"]
     pick = [p for p in pool if str(p.resolve()) != cur] or pool
     return set_wall(random.choice(pick)) if pick else True
-def walls(): return sorted((p for p in WALLS.iterdir() if p.suffix.lower() in EXTS and p.is_file()), key=lambda p: p.name.lower())
+def walls(): return sorted((p for p in WALLS.iterdir() if p.suffix.lower() in (EXTS | VIDEO if shutil.which("mpvpaper") and shutil.which("ffmpeg") else EXTS) and p.is_file()), key=lambda p: p.name.lower())
+
+def play():
+    """Keep video wallpapers running (wallshift-video.service). They stop, leaving the still picture, on battery and while a game runs."""
+    from gi.repository import Gio, GLib
+    procs_, bus = {}, Gio.bus_get_sync(Gio.BusType.SESSION)
+    def gaming():
+        try: return bus.call_sync("com.feralinteractive.GameMode", "/com/feralinteractive/GameMode", "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", ("com.feralinteractive.GameMode", "ClientCount")), None, Gio.DBusCallFlags.NO_AUTO_START, 1000, None).unpack()[0] > 0
+        except GLib.Error: return False      # gamemode is not running
+    def battery(): return any((d / "type").read_text().strip() == "Mains" and (d / "online").read_text().strip() == "0" for d in Path("/sys/class/power_supply").glob("*") if (d / "online").exists())
+    def check(*_):
+        im = load().get("images", {}); want = {} if not shutil.which("mpvpaper") or gaming() or battery() else {o: p for o, p in im.items() if o in outputs() and Path(p).suffix.lower() in VIDEO and Path(p).is_file()}
+        for o, (p, proc) in list(procs_.items()):
+            if want.get(o) != p or proc.poll() is not None: proc.terminate(); proc.wait(); del procs_[o]
+        for o, p in want.items():
+            if o not in procs_: procs_[o] = (p, subprocess.Popen(["mpvpaper", "-p", "-o", "no-audio loop hwdec=auto-safe panscan=1.0 no-config", o, p], stdout=subprocess.DEVNULL))
+        return True
+    def bye(): [x.terminate() for _, x in procs_.values()]; loop.quit()
+    mon = Gio.File.new_for_path(str(STATE)).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None); mon.connect("changed", lambda *_: GLib.timeout_add(300, lambda: check() and False))
+    check(); GLib.timeout_add_seconds(5, check); loop = GLib.MainLoop(); GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, bye); loop.run()
 
 # ---------- picker ----------
 def picker():
@@ -481,7 +540,7 @@ def picker():
         CACHE.mkdir(parents=True, exist_ok=True)
         out = CACHE / (hashlib.sha1(f"{p}{p.stat().st_mtime}{TW}".encode()).hexdigest() + ".png")
         if not out.exists():
-            _, w, h = GdkPixbuf.Pixbuf.get_file_info(str(p))
+            p = still(p); _, w, h = GdkPixbuf.Pixbuf.get_file_info(str(p))
             k = max(TW / w, TH / h) if w > 0 and h > 0 else None
             pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(p), max(TW, math.ceil(w*k)), max(TH, math.ceil(h*k)), False) if k else GdkPixbuf.Pixbuf.new_from_file(str(p))
             x, y = (pb.get_width() - TW) // 2, (pb.get_height() - TH) // 2
@@ -593,7 +652,7 @@ def picker():
                 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5); box.add(im); pal = Gtk.Image(); pal.set_size_request(TW, 10); box.add(pal)
                 on = [o for o, i in cur.items() if i == str(p.resolve())]
                 login = "  ·  login" if str(p.resolve()) == config().get("login") else ""
-                box.add(Gtk.Label(label=p.stem + (f"  ·  {on[0]}" if on and len(on) < len(cur) else "") + login, ellipsize=3, max_width_chars=26))
+                box.add(Gtk.Label(label=("▶  " if p.suffix.lower() in VIDEO else "") + p.stem + (f"  ·  {on[0]}" if on and len(on) < len(cur) else "") + login, ellipsize=3, max_width_chars=26))
                 b = Gtk.Button(tooltip_text=p.name); b.add(box); b.get_style_context().add_class("wall")
                 if on: b.get_style_context().add_class("current")
                 b.connect("clicked", lambda _, p=p: s.choose(p)); s.flow.add(b)
@@ -621,6 +680,7 @@ def main():
     elif a[0] == "boot": os.execv(sys.executable, [sys.executable, str(BASE / "boot/boot.py")])
     elif a[0] == "apply":
         with locked(): ok = retheme(fresh(), force=True)
+    elif a[0] == "play": return play()
     elif a[0] == "slack": print(slack(json.loads((BASE / "palette.json").read_text()))); ok = True
     elif a[0] in ("next", "random"):
         w = walls(); cur = load().get("images", {}).get(config()["lead"]); names = [str(p.resolve()) for p in w]

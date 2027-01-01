@@ -9,7 +9,8 @@ Pick a wallpaper, and your whole [COSMIC](https://system76.com/cosmic) desktop t
 - **Light and dark.** Bright images give a light theme, dark ones a dark theme, or choose one yourself.
 - **Several monitors.** Different wallpapers per screen, with one of them setting the colors.
 - **Day and night.** Optionally, bright wallpapers from 07:00 and dark ones from 19:00.
-- **Small.** One Python file using GTK, which is already on most desktops. No build step, nothing running in the background.
+- **Video wallpapers.** MP4, WebM, MKV and MOV files work too, and take their colors from a still. They pause on battery and while a game runs.
+- **Small.** One Python file using GTK, which is already on most desktops. No build step. The only thing left running is a small service that plays video wallpapers; `systemctl --user disable --now wallshift-video` turns it off.
 
 ## Install
 
@@ -22,9 +23,13 @@ cd wallshift && ./install.sh
 
 Put images in `~/Pictures/Wallpapers` and run `wallshift`. To open it with a key, add a custom shortcut for `wallshift` in COSMIC Settings. `./install.sh --uninstall` removes it and puts back the configs it replaced.
 
+### Video wallpapers
+
+These need [mpvpaper](https://github.com/GhostNaN/mpvpaper) and `ffmpeg`. Once both are installed, videos in `~/Pictures/Wallpapers` show up in the picker with a ▶. Playback stops on battery and, if you use [GameMode](https://github.com/FeralInteractive/gamemode), during games.
+
 ## What gets themed
 
-These work without any setup: COSMIC, GTK apps, Papirus folders and Catppuccin cursors (if installed), OBS, Kate, Obsidian, Discord (Vencord), Spotify (Spicetify with the Catppuccin theme), VS Code (with the Catppuccin extension), yazi, fastfetch, MangoHud. OBS, Kate, Obsidian, Discord and VS Code are looked for as Flatpaks.
+These work without any setup: COSMIC, GTK apps, Papirus folders and Catppuccin cursors (if installed), OBS, Kate, Obsidian, Discord (Vencord), Spotify (Spicetify with the Catppuccin theme), VS Code (with the Catppuccin extension), yazi, fastfetch, MangoHud, qBittorrent, and KDE apps that read `kdeglobals` (only if you do not already have that file). qBittorrent, OBS, Kate, Obsidian, Discord and VS Code are looked for as Flatpaks.
 
 These need one line in their own config:
 
@@ -40,6 +45,9 @@ These need one line in their own config:
 | Atuin | `name = "wallpaper"` under `[theme]` |
 | lazygit | add `~/.config/lazygit/wallpaper.yml` to `LG_CONFIG_FILE` |
 | delta | `git config --global include.path '~/.config/delta/wallpaper.gitconfig'` and `git config --global delta.features wallpaper` |
+| fuzzel | `include=~/.config/fuzzel/wallpaper.ini` |
+| Telegram (Flatpak) | open `~/.var/app/org.telegram.desktop/data/wallpaper.tdesktop-theme` in Telegram once |
+| Flatpak KDE apps, such as VLC | `flatpak override --user --env=QT_QPA_PLATFORMTHEME=kde org.videolan.VLC` |
 | Starship | a palette with the Catppuccin color names; wallshift fills in the values |
 
 `wallshift slack` prints colors to paste into Slack's custom theme box.
