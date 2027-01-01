@@ -7,6 +7,7 @@
   wallshift mode auto|dark|light   auto = light theme for bright wallpapers
   wallshift accent N|auto       use the Nth color found in the wallpaper (remembered per wallpaper)
   wallshift daily on|off        bright wallpapers from 07:00, dark ones from 19:00
+  wallshift group NAME          use only dark, bright, calm or colorful wallpapers, or those in a subfolder (all = everything)
   wallshift lead OUTPUT         which monitor's wallpaper sets the colors
   wallshift apply               rebuild the theme (after editing templates)
   wallshift login FILE|desktop  login screen wallpaper (desktop = same as the desktop)
@@ -105,7 +106,7 @@ def analyse(path):
     found = len(hues)
     for d in (60, 300, 180):   # few colours in the image: offer hues that go well with the main one
         if len(hues) < 3 and all(hdist(acc + d, o) >= 35 for o in hues): hues.append((acc + d) % 360)
-    return dict(acc=acc, tint=tint, second=second, k=.15 if grey else 1.0, bright=lsum / (w * h), hues=hues, found=found)
+    return dict(chroma=csum / (w * h), acc=acc, tint=tint, second=second, k=.15 if grey else 1.0, bright=lsum / (w * h), hues=hues, found=found)
 def choice(img, info=None):
     """analyse(), with the accent the user picked for this wallpaper"""
     i = dict(info or analyse(img)); h = config().get("accents", {}).get(str(img))
@@ -516,20 +517,22 @@ def set_accent(n):
             if int(n) > 1: acc[img] = hues[int(n) - 1]
         write(BASE / "settings.json", json.dumps({**c, "accents": acc})); return retheme(st)
 def period(): return "day" if 7 <= time.localtime().tm_hour < 19 else "night"
-def brightness(ps):
-    f = CACHE / "bright.json"
+MOODS = ("dark", "bright", "calm", "colorful")
+def moods(ps):
+    """(wallpaper, [lightness, colorfulness])"""
+    f = CACHE / "moods.json"
     try: old = json.loads(f.read_text())
     except (OSError, ValueError): old = {}
     new = {}
     for p in ps:
         k = f"{p}|{p.stat().st_mtime}"
-        try: new[k] = old[k] if k in old else analyse(p)["bright"]
+        try: new[k] = old[k] if k in old else [(i := analyse(p))["bright"], i["chroma"]]
         except Exception: continue      # unreadable image
         yield p, new[k]
-    if new != old: write(f, json.dumps(new))
+    if set(new) - set(old): write(f, json.dumps({**{k: v for k, v in old.items() if Path(k.rsplit("|", 1)[0]).exists()}, **new}))
 def pools():
     """The folder split in two by brightness: (night, day)"""
-    w = [p for p, _ in sorted(brightness(walls()), key=lambda x: x[1])]; n = (len(w) + 1) // 2
+    w = [p for p, _ in sorted(moods(walls()), key=lambda x: x[1][0])]; n = (len(w) + 1) // 2
     return w[:n], w[n:] or w
 def daily(what=None):
     with locked():
@@ -540,7 +543,24 @@ def daily(what=None):
         cur = load().get("images", {}).get(c["lead"]); pool = pools()[now == "day"]
     pick = [p for p in pool if str(p.resolve()) != cur] or pool
     return set_wall(random.choice(pick)) if pick else True
-def walls(): return sorted((p for p in WALLS.iterdir() if p.suffix.lower() in (EXTS | VIDEO if shutil.which("mpvpaper") and shutil.which("ffmpeg") else EXTS) and p.is_file()), key=lambda p: p.name.lower())
+def images(d):
+    """Wallpapers in the folder and its subfolders; hidden ones are skipped"""
+    ok = EXTS | VIDEO if shutil.which("mpvpaper") and shutil.which("ffmpeg") else EXTS
+    return sorted((p for p in d.rglob("*") if p.suffix.lower() in ok and not any(x.startswith(".") for x in p.relative_to(d).parts) and p.is_file()), key=lambda p: p.name.lower())
+def folders(): return sorted((d.name for d in WALLS.iterdir() if d.is_dir() and not d.name.startswith(".")), key=str.lower) if WALLS.is_dir() else []
+def set_group(name):
+    with locked(): write(BASE / "settings.json", json.dumps({**config(), "group": name}))
+    return True
+def walls(group=None):
+    """The wallpapers in the chosen group. The moods are halves of the collection, so they always hold something."""
+    if group is None:
+        try: group = json.loads((BASE / "settings.json").read_text()).get("group", "all")
+        except (OSError, ValueError): group = "all"
+    if group in folders(): return images(WALLS / group)
+    every = images(WALLS)
+    if group not in MOODS: return every
+    w = [p for p, _ in sorted(moods(every), key=lambda x: x[1][group in ("calm", "colorful")], reverse=group in ("bright", "colorful"))]
+    return sorted(w[:(len(w) + 1) // 2], key=lambda p: p.name.lower())
 
 def play():
     """Keep video wallpapers running (wallshift-video.service). They stop, leaving the still picture, on battery and while a game runs."""
@@ -589,6 +609,9 @@ def picker():
             hb = Gtk.HeaderBar(title="Wallpapers", show_close_button=True); w.set_titlebar(hb)
             b = Gtk.Button(label="Open folder"); b.connect("clicked", lambda *_: Gio.AppInfo.launch_default_for_uri(WALLS.as_uri(), None)); hb.pack_start(b)
             b = Gtk.Button(label="Surprise me"); b.connect("clicked", lambda *_: walls() and s.choose(random.choice(walls()))); hb.pack_start(b)
+            g = Gtk.ComboBoxText(tooltip_text="Which wallpapers to show and to pick from")
+            for k, t in [("all", "All wallpapers"), *((m, m.capitalize()) for m in MOODS), *((f, f) for f in folders() if f not in MOODS)]: g.append(k, t)
+            g.set_active_id(config().get("group", "all")) or g.set_active(0); g.connect("changed", lambda g: (set_group(g.get_active_id()), s.fill())); hb.pack_start(g)
             b = Gtk.Button(label="Boot animation"); b.connect("clicked", lambda *_: (subprocess.Popen([sys.executable, str(BASE / "boot/boot.py")], start_new_session=True), s.quit())); hb.pack_end(b)
             sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True); col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); w.add(col); col.add(sw); col.add(s.bar()); col.add(s.bar2())
             s.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=3, max_children_per_line=3, row_spacing=8, column_spacing=8, margin=14, valign=Gtk.Align.START)
@@ -605,7 +628,7 @@ def picker():
             css = s.css = Gtk.CssProvider(); css.load_from_data(f"""
               window, scrolledwindow, viewport, flowbox {{ background: #{P['base']}; color: #{P['text']}; }}
               headerbar {{ background: #{P['mantle']}; color: #{P['text']}; border: none; box-shadow: none; }}
-              headerbar button, .bar button, .bar combobox button {{ background: #{P['surface0']}; color: #{P['text']}; border: none; border-radius: 10px; box-shadow: none; text-shadow: none; }}
+              headerbar button, .bar button, .bar combobox button, headerbar combobox button {{ background: #{P['surface0']}; color: #{P['text']}; border: none; border-radius: 10px; box-shadow: none; text-shadow: none; }}
               .bar {{ background: #{P['mantle']}; padding: 8px 14px; }} .bar label {{ color: #{P['subtext0']}; }}
               menu, menuitem, .menu {{ background: #{P['surface0']}; color: #{P['text']}; }} menuitem:hover {{ background: #{P['mauve']}; color: #{P['crust']}; }}
               headerbar button:hover, .bar button:hover {{ background: #{P['mauve']}; color: #{P['crust']}; }}
@@ -705,6 +728,7 @@ def main():
     elif a[0] == "lead" and a[1:] and a[1] in outputs(): ok = set_config(lead=a[1])
     elif a[0] == "accent" and len(a) == 2: ok = set_accent(a[1])
     elif a[0] == "daily" and (len(a) == 1 or a[1] in ("on", "off")): ok = daily(*a[1:2])
+    elif a[0] == "group" and len(a) == 2 and a[1] in ("all", *MOODS, *folders()): ok = set_group(a[1])
     elif a[0] == "login" and len(a) == 2: ok = set_login(a[1])
     elif a[0] == "session" and len(a) == 2: ok = session(a[1])
     elif a[0] == "boot": os.execv(sys.executable, [sys.executable, str(BASE / "boot/boot.py")])

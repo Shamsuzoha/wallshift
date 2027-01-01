@@ -62,6 +62,7 @@ wallshift next | random
 wallshift mode auto|dark|light
 wallshift accent N|auto      use another color from the wallpaper
 wallshift daily on|off       bright by day, dark by night
+wallshift group NAME         only dark, bright, calm or colorful wallpapers, or one subfolder (all = everything)
 wallshift palette FILE       show the colors without applying them
 ```
 
